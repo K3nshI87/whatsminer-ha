@@ -3,14 +3,8 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow
 
-from .api import DEFAULT_AUTH, AuthenticationError, MinerApi, MinerApiError, normalize_host, validate_auth
+from .api import DEFAULT_AUTH, AuthenticationError, MinerApi, MinerApiError, normalize_host
 from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
-
-AUTH_METHODS = {
-    "basic": "HTTP Basic",
-    "json": "POST JSON (cookie / Bearer)",
-    "form": "POST multipart (/admin/login)",
-}
 
 
 class WhatsminerConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -28,33 +22,13 @@ class WhatsminerConfigFlow(ConfigFlow, domain=DOMAIN):
             except ValueError:
                 errors["host"] = "invalid_host"
             else:
-                self._config = DEFAULT_AUTH | dict(user_input)
-                if user_input["auth_mode"] in ("basic", "form"):
-                    return await self._finish()
-                return await self.async_step_login()
+                self._config = dict(user_input) | DEFAULT_AUTH
+                return await self._finish()
         return self.async_show_form(step_id="user", data_schema=vol.Schema({
             vol.Required("host"): str,
             vol.Required("username", default="admin"): str,
             vol.Required("password"): str,
-            vol.Required("auth_mode", default="form"): vol.In(AUTH_METHODS),
             vol.Required("scan_interval", default=DEFAULT_SCAN_INTERVAL): vol.All(vol.Coerce(int), vol.Range(min=10, max=3600)),
-        }), errors=errors)
-
-    async def async_step_login(self, user_input=None):
-        errors = {}
-        if user_input is not None:
-            self._config.update(user_input)
-            try:
-                validate_auth(self._config)
-            except ValueError:
-                errors["base"] = "invalid_auth_config"
-            else:
-                return await self._finish(step_id="login")
-        return self.async_show_form(step_id="login", data_schema=vol.Schema({
-            vol.Required("login_path", default=DEFAULT_AUTH["login_path"]): str,
-            vol.Required("username_field", default="username"): str,
-            vol.Required("password_field", default="password"): str,
-            vol.Optional("token_field", default=""): str,
         }), errors=errors)
 
     async def _finish(self, step_id="user"):
@@ -78,14 +52,11 @@ class WhatsminerConfigFlow(ConfigFlow, domain=DOMAIN):
         # Preserve submitted fields so failed logins can be corrected.
         if step_id == "reauth_confirm":
             fields = ("username", "password")
-        elif step_id == "user":
-            fields = ("host", "username", "password", "auth_mode", "scan_interval")
         else:
-            fields = ("login_path", "username_field", "password_field", "token_field")
+            fields = ("host", "username", "password", "scan_interval")
         schema = {vol.Required(key, default=self._config.get(key, "")): str for key in fields}
         if step_id == "user":
             schema[vol.Required("scan_interval", default=self._config["scan_interval"])] = vol.All(vol.Coerce(int), vol.Range(min=10, max=3600))
-            schema[vol.Required("auth_mode", default=self._config["auth_mode"])] = vol.In(AUTH_METHODS)
         return self.async_show_form(step_id=step_id, data_schema=vol.Schema(schema), errors={"base": error})
 
     async def async_step_reauth(self, entry_data):

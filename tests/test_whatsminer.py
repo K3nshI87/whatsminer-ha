@@ -71,6 +71,22 @@ class MetricsTest(unittest.TestCase):
         data = metrics.parse_metrics(INFO | {"rate_unit": " TH/s "}, TEMPS)
         self.assertEqual(data.rate_unit, "TH/s")
 
+    def test_average_board_extrema_have_equal_weight(self):
+        data = metrics.parse_metrics(INFO, {"values": [[10, 20], [30, 40, 50, 60], [50, 70]]})
+        self.assertEqual(data.average_minimum_temperature, 30)
+        self.assertEqual(data.average_maximum_temperature, 50)
+
+    def test_average_extrema_skip_invalid_boards_and_preserve_zero(self):
+        data = metrics.parse_metrics(INFO, {"values": [[], [None, True, "nan"], [0, 10], [20, 30]]})
+        self.assertEqual(data.average_minimum_temperature, 10)
+        self.assertEqual(data.average_maximum_temperature, 20)
+
+    def test_average_extrema_unavailable_without_valid_temperatures(self):
+        for rows in ([], [[], [None, "inf", "bad"]]):
+            data = metrics.parse_metrics(INFO, {"values": rows})
+            self.assertIsNone(data.average_minimum_temperature)
+            self.assertIsNone(data.average_maximum_temperature)
+
 
 class ApiTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):

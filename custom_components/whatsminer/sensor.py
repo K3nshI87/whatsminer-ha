@@ -12,6 +12,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         MinerSensor(coordinator, entry.entry_id, "hashrate"),
         MinerSensor(coordinator, entry.entry_id, "power"),
         MinerSensor(coordinator, entry.entry_id, "status"),
+        MinerSensor(coordinator, entry.entry_id, "average_minimum_temperature"),
+        MinerSensor(coordinator, entry.entry_id, "average_maximum_temperature"),
     ])
     known = set()
 
@@ -42,6 +44,10 @@ class MinerSensor(MinerEntity, SensorEntity):
             self._attr_device_class = SensorDeviceClass.TEMPERATURE
         else:
             self._attr_translation_key = kind
+        if kind in ("average_minimum_temperature", "average_maximum_temperature"):
+            self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+            self._attr_device_class = SensorDeviceClass.TEMPERATURE
+            self._attr_suggested_display_precision = 1
         if kind == "power":
             self._attr_native_unit_of_measurement = UnitOfPower.WATT
             self._attr_device_class = SensorDeviceClass.POWER

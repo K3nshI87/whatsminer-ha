@@ -4,23 +4,12 @@
     "step": {
       "user": {
         "title": "Connect a Whatsminer",
-        "description": "Enter the device address and credentials. Select form for multipart login through /admin/login, as used by the firmware web interface.",
+        "description": "Enter the device address and credentials. The integration signs in through POST /admin/login.",
         "data": {
           "host": "Device address (IP or HTTP/HTTPS URL)",
           "username": "Username",
           "password": "Password",
-          "auth_mode": "Authentication method",
           "scan_interval": "Polling interval (seconds)"
-        }
-      },
-      "login": {
-        "title": "Firmware login",
-        "description": "Use the request observed in the device web interface. Leave token field empty for cookie sessions. For Bearer tokens enter the JSON field, for example access_token or data.token.",
-        "data": {
-          "login_path": "Login path (from the actual login request)",
-          "username_field": "Username field name",
-          "password_field": "Password field name",
-          "token_field": "Bearer token JSON field (empty for cookies)"
         }
       },
       "reauth_confirm": {
@@ -34,8 +23,7 @@
     "error": {
       "cannot_connect": "Unable to read metrics. Check the address, firmware API and login settings.",
       "invalid_auth": "Authentication failed. Check credentials and login settings.",
-      "invalid_host": "Enter an IP address or HTTP(S) URL without a path or embedded credentials.",
-      "invalid_auth_config": "Enter a local login path beginning with / and the login field names."
+      "invalid_host": "Enter an IP address or HTTP(S) URL without a path or embedded credentials."
     },
     "abort": {
       "already_configured": "This miner is already configured.",
@@ -59,6 +47,12 @@
       },
       "temperature_maximum": {
         "name": "Board {board} maximum chip temperature"
+      },
+      "average_minimum_temperature": {
+        "name": "Average minimum chip temperature"
+      },
+      "average_maximum_temperature": {
+        "name": "Average maximum chip temperature"
       }
     },
     "binary_sensor": {

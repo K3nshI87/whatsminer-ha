@@ -4,23 +4,12 @@
     "step": {
       "user": {
         "title": "Подключение Whatsminer",
-        "description": "Введите адрес, логин и пароль устройства. Для проверенной прошивки выберите form: multipart-вход через /admin/login.",
+        "description": "Введите адрес, логин и пароль устройства. Вход выполняется автоматически через POST /admin/login.",
         "data": {
           "host": "Адрес устройства (IP или HTTP/HTTPS URL)",
           "username": "Логин",
           "password": "Пароль",
-          "auth_mode": "Способ авторизации",
           "scan_interval": "Интервал опроса (секунды)"
-        }
-      },
-      "login": {
-        "title": "Вход в прошивку",
-        "description": "Укажите параметры фактического запроса входа из веб-интерфейса. Для cookie поле токена оставьте пустым. Для Bearer укажите поле JSON, например access_token или data.token.",
-        "data": {
-          "login_path": "Путь входа (из фактического запроса)",
-          "username_field": "Имя поля логина",
-          "password_field": "Имя поля пароля",
-          "token_field": "Поле токена Bearer в JSON (пусто для cookie)"
         }
       },
       "reauth_confirm": {
@@ -34,8 +23,7 @@
     "error": {
       "cannot_connect": "Не удалось получить метрики. Проверьте адрес, API прошивки и параметры входа.",
       "invalid_auth": "Ошибка авторизации. Проверьте логин, пароль и параметры входа.",
-      "invalid_host": "Введите IP или HTTP(S) URL без пути, логина и пароля.",
-      "invalid_auth_config": "Нужен локальный путь входа, начинающийся с /, и имена полей логина и пароля."
+      "invalid_host": "Введите IP или HTTP(S) URL без пути, логина и пароля."
     },
     "abort": {
       "already_configured": "Этот майнер уже добавлен.",
@@ -59,6 +47,12 @@
       },
       "temperature_maximum": {
         "name": "Плата {board}: максимальная температура чипов"
+      },
+      "average_minimum_temperature": {
+        "name": "Средняя минимальная температура чипов"
+      },
+      "average_maximum_temperature": {
+        "name": "Средняя максимальная температура чипов"
       }
     },
     "binary_sensor": {

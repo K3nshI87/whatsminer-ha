@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from statistics import fmean
 from typing import Any
 
 
@@ -38,6 +39,18 @@ class MinerData:
     version: str | None
     mac: str | None
     boards: dict[int, BoardTemperature]
+
+    @property
+    def average_minimum_temperature(self) -> float | None:
+        """Average the board minima, giving each reporting board equal weight."""
+        values = [board.minimum for board in self.boards.values() if board.minimum is not None]
+        return fmean(values) if values else None
+
+    @property
+    def average_maximum_temperature(self) -> float | None:
+        """Average the board maxima; empty boards do not contribute a zero."""
+        values = [board.maximum for board in self.boards.values() if board.maximum is not None]
+        return fmean(values) if values else None
 
 
 def parse_metrics(info: dict, temperatures: dict) -> MinerData:
