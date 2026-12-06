@@ -1,4 +1,5 @@
 """Run with python -m unittest discover -s tests -v (aiohttp required)."""
+import asyncio
 import base64
 import importlib
 from pathlib import Path
@@ -6,6 +7,7 @@ import sys
 import types
 import unittest
 
+import aiohttp
 from aiohttp import web
 
 # Import the standalone adapter without executing the HA integration's __init__.
@@ -148,6 +150,13 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         self.error_payload = {"error-code": []}
         self.error_html = False
         self.expire_errors = False
+        self.command_status = 200
+        self.command_payload = {"success": True}
+        self.command_reply = "json"
+        self.command_delay = 0
+        self.expire_command = False
+        self.command_requests = []
+        self.redirect_visits = 0
         self.requests = []
         self.clients = []
         app = web.Application()
@@ -156,6 +165,9 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         app.router.add_get("/api/info_app", self.read_info)
         app.router.add_get("/api/get_chip_temps", self.read_temperatures)
         app.router.add_get("/api/error_code", self.read_errors)
+        for method, path in api_module.COMMANDS.values():
+            app.router.add_route(method, path, self.command)
+        app.router.add_get("/redirect-target", self.redirect_target)
         # The real firmware serves its SPA at unprefixed routes, with HTTP 200.
         app.router.add_get("/info_app", self.spa_page)
         app.router.add_get("/get_chip_temps", self.spa_page)
@@ -237,6 +249,33 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         if self.error_html:
             return await self.spa_page(request)
         return web.json_response(self.error_payload, status=self.error_status)
+
+    async def command(self, request):
+        self.requests.append(request.path)
+        self.command_requests.append((request.method, request.path, await request.read()))
+        if self.expire_command:
+            self.expire_command = False
+            raise web.HTTPUnauthorized()
+        if not self.authorized(request):
+            raise web.HTTPUnauthorized()
+        if self.command_delay:
+            await asyncio.sleep(self.command_delay)
+        if self.command_reply == "disconnect":
+            request.transport.close()
+            return web.Response()
+        if self.command_reply == "html":
+            return await self.spa_page(request)
+        if self.command_reply == "redirect":
+            return web.Response(status=303, headers={"Location": "/redirect-target"})
+        if self.command_reply == "invalid_json":
+            return web.Response(text="not json", content_type="application/json")
+        if self.command_status == 204:
+            return web.Response(status=204)
+        return web.json_response(self.command_payload, status=self.command_status)
+
+    async def redirect_target(self, request):
+        self.redirect_visits += 1
+        return web.json_response({"success": True})
 
     async def test_cookie_login_reused_and_session_renewed(self):
         client = self.client()
@@ -387,6 +426,106 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(api_module.AuthenticationError):
             await self.client().async_get_data()
         self.assertEqual(self.logins, 2)
+
+    async def test_command_routes_methods_and_bodies_match_firmware(self):
+        client = self.client()
+        expected = [
+            ("start", "POST", "/api/resume", b""),
+            ("stop", "POST", "/api/suspend", b""),
+            ("reboot", "POST", "/api/reboot", b"{}"),
+            ("clear_errors", "DELETE", "/api/clear_errors", b""),
+        ]
+        for command, method, path, body in expected:
+            await client.async_command(command)
+            self.assertEqual(self.command_requests[-1], (method, path, body))
+        self.assertEqual(self.logins, 1)
+
+    async def test_unknown_command_never_connects(self):
+        with self.assertRaises(api_module.MinerApiError):
+            await self.client().async_command("factory_reset")
+        self.assertEqual(self.command_requests, [])
+        self.assertEqual(self.logins, 0)
+
+    async def test_command_expired_session_renews_once(self):
+        self.expire_command = True
+        await self.client().async_command("start")
+        self.assertEqual(self.logins, 2)
+        self.assertEqual(len(self.command_requests), 2)
+
+    async def test_command_auth_rejection_does_not_loop(self):
+        self.command_status = 403
+        with self.assertRaises(api_module.AuthenticationError):
+            await self.client().async_command("stop")
+        self.assertEqual(self.logins, 2)
+        self.assertEqual(len(self.command_requests), 2)
+
+    async def test_command_server_error_is_not_replayed(self):
+        self.command_status = 500
+        with self.assertRaises(api_module.MinerApiError):
+            await self.client().async_command("reboot")
+        self.assertEqual(self.logins, 1)
+        self.assertEqual(len(self.command_requests), 1)
+
+    async def test_command_rejection_in_successful_http_response(self):
+        client = self.client()
+        for payload in ({"success": False}, {"success": 0}, {"error": "rejected"},
+                        {"error_on": True}, {"status": "failed"}, False):
+            with self.subTest(payload=payload):
+                self.command_payload = payload
+                before = len(self.command_requests)
+                with self.assertRaises(api_module.MinerApiError):
+                    await client.async_command("stop")
+                self.assertEqual(len(self.command_requests), before + 1)
+
+    async def test_command_unexpected_responses_are_not_replayed(self):
+        client = self.client()
+        for response in ("html", "redirect", "invalid_json"):
+            with self.subTest(response=response):
+                self.command_reply = response
+                before = len(self.command_requests)
+                with self.assertRaises(api_module.MinerApiError):
+                    await client.async_command("reboot")
+                self.assertEqual(len(self.command_requests), before + 1)
+        self.assertEqual(self.redirect_visits, 0)
+        self.assertEqual(self.logins, 1)
+
+    async def test_command_disconnect_is_not_replayed(self):
+        self.command_reply = "disconnect"
+        with self.assertRaises(api_module.MinerApiError):
+            await self.client().async_command("reboot")
+        self.assertEqual(len(self.command_requests), 1)
+        self.assertEqual(self.logins, 1)
+
+    async def test_command_timeout_is_not_replayed(self):
+        self.command_delay = 0.4
+        client = self.client()
+        client._session = aiohttp.ClientSession(
+            cookie_jar=aiohttp.CookieJar(unsafe=True), timeout=aiohttp.ClientTimeout(total=0.2)
+        )
+        with self.assertRaises(api_module.MinerApiError):
+            await client.async_command("reboot")
+        self.assertEqual(len(self.command_requests), 1)
+        self.assertEqual(self.logins, 1)
+
+    async def test_command_accepts_empty_success(self):
+        self.command_status = 204
+        await self.client().async_command("clear_errors")
+        self.assertEqual(len(self.command_requests), 1)
+
+    async def test_command_uses_existing_bearer_session(self):
+        self.mode = "bearer"
+        client = self.client(token_field="session.token")
+        await client.async_get_data()
+        await client.async_command("start")
+        self.assertEqual(self.logins, 1)
+
+    async def test_command_and_poll_do_not_interleave(self):
+        client = self.client()
+        await asyncio.gather(client.async_get_data(), client.async_command("stop"))
+        self.assertEqual(self.requests, [
+            "/api/info_app", "/api/get_chip_temps", "/api/error_code", "/api/suspend"
+        ])
+        self.assertEqual(self.logins, 1)
 
 
 if __name__ == "__main__":

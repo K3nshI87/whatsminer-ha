@@ -17,6 +17,13 @@ DEFAULT_AUTH = {
     "token_field": "",
 }
 
+COMMANDS = {
+    "stop": ("POST", "/api/suspend"),
+    "start": ("POST", "/api/resume"),
+    "reboot": ("POST", "/api/reboot"),
+    "clear_errors": ("DELETE", "/api/clear_errors"),
+}
+
 
 class MinerApiError(Exception):
     """Device is unreachable or returned an unexpected response."""
@@ -156,6 +163,57 @@ class MinerApi:
                     return None
                 raise MinerApiError("Metrics response is not an object")
             return data
+
+    async def _send_command(self, command: str) -> None:
+        method, path = COMMANDS[command]
+        headers = {"Content-Type": "application/json"}
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        # Match the firmware web client: reboot sends {}, other commands no body.
+        kwargs = {"json": {}} if command == "reboot" else {}
+        async with self._get_session().request(
+            method, self.base_url + path, headers=headers,
+            allow_redirects=False, **kwargs,
+        ) as response:
+            if response.status in (401, 403):
+                raise AuthenticationError("Command authentication rejected")
+            if not 200 <= response.status < 300:
+                raise MinerApiError("Miner command was not confirmed")
+            body = await response.read()
+            if response.content_type == "text/html" or body.lstrip().startswith(b"<"):
+                raise MinerApiError("Unexpected command response; result is unknown")
+            if body and response.content_type == "application/json":
+                try:
+                    result = await response.json()
+                except ValueError as err:
+                    raise MinerApiError("Invalid command response; result is unknown") from err
+                if result is False or (isinstance(result, dict) and (
+                    result.get("success") is False or result.get("success") == 0
+                    or result.get("error_on") is True or bool(result.get("error"))
+                    or result.get("status") in ("error", "failed", "failure")
+                )):
+                    raise MinerApiError("Miner rejected the command")
+
+    async def async_command(self, command: str) -> None:
+        """Send one explicit action, serialized with polling for this miner."""
+        if command not in COMMANDS:
+            raise MinerApiError("Unsupported miner command")
+        async with self._lock:
+            try:
+                for attempt in range(2):
+                    if not self._authenticated:
+                        await self._login()
+                    try:
+                        await self._send_command(command)
+                        return
+                    except AuthenticationError:
+                        self._authenticated = False
+                        # Only an explicit auth rejection permits a retry.
+                        # Never replay a mutation on timeout, disconnect or redirect.
+                        if attempt or self.config["auth_mode"] == "basic":
+                            raise
+            except (aiohttp.ClientError, TimeoutError) as err:
+                raise MinerApiError("No command confirmation; result is unknown") from err
 
     async def async_get_data(self) -> MinerData:
         async with self._lock:

@@ -65,6 +65,28 @@
       "mining": {
         "name": "Mining"
       }
+    },
+    "button": {
+      "start": {
+        "name": "Start mining"
+      },
+      "stop": {
+        "name": "Stop mining"
+      },
+      "reboot": {
+        "name": "Reboot"
+      },
+      "clear_errors": {
+        "name": "Clear errors"
+      }
+    }
+  },
+  "exceptions": {
+    "command_failed": {
+      "message": "The command failed or was not confirmed. Check the current miner state before trying again."
+    },
+    "command_auth_failed": {
+      "message": "Authentication failed while sending the command. Update the integration credentials."
     }
   }
 }
