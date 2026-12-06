@@ -66,4 +66,3 @@ python -m venv .venv
 
 Тесты API и парсера не требуют установки HA и не заменяют проверку config flow
 в настоящем Home Assistant. Публикация описана в [RELEASE.md](RELEASE.md).
-

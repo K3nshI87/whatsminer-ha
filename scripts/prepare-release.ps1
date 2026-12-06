@@ -11,4 +11,3 @@ $manifest.version = $Version
 $json = ($manifest | ConvertTo-Json -Depth 10) + "`n"
 [System.IO.File]::WriteAllText($manifestPath, $json, (New-Object System.Text.UTF8Encoding($false)))
 Write-Output "Manifest version: $Version. Update CHANGELOG.md, run checks, then commit and tag v$Version."
-

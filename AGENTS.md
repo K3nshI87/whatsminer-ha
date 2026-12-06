@@ -14,4 +14,3 @@
 - Для законченной правки запустить ruff, unittest и compileall из README.
 - Перед релизом обновить manifest и changelog; дождаться Actions и проверить Release.
 - Конкретная установленная версия HA и вход на ASIC пока не подтверждены.
-

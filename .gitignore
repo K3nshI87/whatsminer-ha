@@ -10,4 +10,3 @@ htmlcov/
 !.env.example
 work/
 *.log
-
