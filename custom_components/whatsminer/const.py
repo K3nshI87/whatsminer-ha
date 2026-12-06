@@ -1,4 +1,4 @@
-"""Whatsminer HTTP constants."""
+"""Constants for Whatsminer Контроль."""
 from homeassistant.const import Platform
 
 DOMAIN = "whatsminer"

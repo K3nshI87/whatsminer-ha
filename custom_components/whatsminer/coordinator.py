@@ -14,7 +14,7 @@ _LOGGER = logging.getLogger(__name__)
 
 class MinerCoordinator(DataUpdateCoordinator[MinerData]):
     def __init__(self, hass: HomeAssistant, api: MinerApi, interval: int, entry) -> None:
-        super().__init__(hass, _LOGGER, name="Whatsminer HTTP",
+        super().__init__(hass, _LOGGER, name="Whatsminer Контроль",
                          config_entry=entry,
                          update_interval=timedelta(seconds=interval))
         self.api = api

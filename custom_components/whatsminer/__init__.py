@@ -1,4 +1,4 @@
-"""Whatsminer HTTP custom integration."""
+"""Whatsminer Контроль custom integration."""
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
