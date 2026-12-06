@@ -1,0 +1,68 @@
+"""Parse the HTTP firmware API without depending on Home Assistant."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from typing import Any
+
+
+def number(value: Any) -> float | None:
+    """Reject absent, boolean and nonfinite readings; preserve real zeroes."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def text(value: Any) -> str | None:
+    """Firmware metadata is optional, but must be safe to use as text."""
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+@dataclass(frozen=True)
+class BoardTemperature:
+    minimum: float | None
+    maximum: float | None
+
+
+@dataclass(frozen=True)
+class MinerData:
+    status: str | None
+    hashrate: float | None
+    rate_unit: str | None
+    power: float | None
+    model: str | None
+    version: str | None
+    mac: str | None
+    boards: dict[int, BoardTemperature]
+
+
+def parse_metrics(info: dict, temperatures: dict) -> MinerData:
+    """Rows in values are chains 0..N, matching chain_info.id in this API."""
+    if not isinstance(info, dict) or not isinstance(temperatures, dict):
+        raise ValueError("API responses must be JSON objects")
+    if not isinstance(info.get("miner_status"), str):
+        raise ValueError("Missing miner_status in /info_app")
+    rows = temperatures.get("values")
+    if not isinstance(rows, list) or any(not isinstance(row, list) for row in rows):
+        raise ValueError("Missing temperature arrays in /get_chip_temps")
+    boards = {}
+    for index, row in enumerate(rows):
+        values = [value for raw in row if (value := number(raw)) is not None]
+        boards[index] = BoardTemperature(
+            min(values) if values else None, max(values) if values else None
+        )
+    network = info.get("network_info") or {}
+    return MinerData(
+        status=info["miner_status"],
+        hashrate=number(info.get("real_hash_rate")),
+        rate_unit=text(info.get("rate_unit")),
+        power=number(info.get("power")),
+        model=text(info.get("miner_type")),
+        version=text(info.get("version")),
+        mac=text(network.get("macaddr")) if isinstance(network, dict) else None,
+        boards=boards,
+    )

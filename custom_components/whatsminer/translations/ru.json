@@ -1,0 +1,73 @@
+{
+  "title": "Whatsminer HTTP",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Подключение Whatsminer",
+        "description": "Введите адрес, логин и пароль устройства. Для вашей прошивки оставьте POST form: вход через /admin/login уже настроен.",
+        "data": {
+          "host": "Адрес устройства (IP или HTTP/HTTPS URL)",
+          "username": "Логин",
+          "password": "Пароль",
+          "auth_mode": "Способ авторизации",
+          "scan_interval": "Интервал опроса (секунды)"
+        }
+      },
+      "login": {
+        "title": "Вход в прошивку",
+        "description": "Укажите параметры фактического запроса входа из веб-интерфейса. Для cookie поле токена оставьте пустым. Для Bearer укажите поле JSON, например access_token или data.token.",
+        "data": {
+          "login_path": "Путь входа (из фактического запроса)",
+          "username_field": "Имя поля логина",
+          "password_field": "Имя поля пароля",
+          "token_field": "Поле токена Bearer в JSON (пусто для cookie)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Повторный вход",
+        "data": {
+          "username": "Логин",
+          "password": "Пароль"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Не удалось получить метрики. Проверьте адрес, API прошивки и параметры входа.",
+      "invalid_auth": "Ошибка авторизации. Проверьте логин, пароль и параметры входа.",
+      "invalid_host": "Введите IP или HTTP(S) URL без пути, логина и пароля.",
+      "invalid_auth_config": "Нужен локальный путь входа, начинающийся с /, и имена полей логина и пароля."
+    },
+    "abort": {
+      "already_configured": "Этот майнер уже добавлен.",
+      "reauth_successful": "Учётные данные обновлены.",
+      "wrong_account": "Идентификатор устройства отличается от добавленного майнера."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "hashrate": {
+        "name": "Хешрейт"
+      },
+      "power": {
+        "name": "Потребляемая мощность"
+      },
+      "status": {
+        "name": "Статус майнера"
+      },
+      "temperature_minimum": {
+        "name": "Плата {board}: минимальная температура чипов"
+      },
+      "temperature_maximum": {
+        "name": "Плата {board}: максимальная температура чипов"
+      }
+    },
+    "binary_sensor": {
+      "online": {
+        "name": "API доступен"
+      },
+      "mining": {
+        "name": "Майнинг работает"
+      }
+    }
+  }
+}

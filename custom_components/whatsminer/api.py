@@ -1,0 +1,159 @@
+"""Private HTTP session and authentication for one miner."""
+from __future__ import annotations
+
+import asyncio
+from urllib.parse import urlsplit
+
+import aiohttp
+
+from .metrics import MinerData, parse_metrics
+
+
+DEFAULT_AUTH = {
+    "auth_mode": "form",
+    "login_path": "/admin/login",
+    "username_field": "username",
+    "password_field": "password",
+    "token_field": "",
+}
+
+
+class MinerApiError(Exception):
+    """Device is unreachable or returned an unexpected response."""
+
+
+class AuthenticationError(MinerApiError):
+    """Credentials/session were rejected."""
+
+
+def normalize_host(host: str) -> str:
+    value = host.strip().rstrip("/")
+    if "://" not in value:
+        value = f"http://{value}"
+    parsed = urlsplit(value)
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment or parsed.path):
+        raise ValueError("Enter only an HTTP(S) host and optional port")
+    try:
+        parsed.port
+    except ValueError as err:
+        raise ValueError("Invalid port") from err
+    return value
+
+
+def validate_auth(config: dict) -> None:
+    if config.get("auth_mode", "basic") == "basic":
+        return
+    if config["auth_mode"] not in ("json", "form"):
+        raise ValueError("Unsupported authentication mode")
+    path = config.get("login_path", "")
+    parsed = urlsplit(path)
+    if not path.startswith("/") or path.startswith("//") or parsed.netloc or parsed.scheme or parsed.fragment:
+        raise ValueError("Login path must be a local path beginning with /")
+    if not config.get("username_field") or not config.get("password_field"):
+        raise ValueError("Login field names are required")
+
+
+class MinerApi:
+    def __init__(self, config: dict) -> None:
+        config = DEFAULT_AUTH | config
+        self.base_url = normalize_host(config["host"])
+        self.host = urlsplit(self.base_url).netloc
+        validate_auth(config)
+        self.config = config
+        self._session: aiohttp.ClientSession | None = None
+        self._authenticated = False
+        self._token: str | None = None
+        self._lock = asyncio.Lock()
+
+    def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            basic = None
+            if self.config.get("auth_mode", "basic") == "basic":
+                basic = aiohttp.BasicAuth(self.config["username"], self.config["password"])
+            # Embedded devices use IP addresses. Never share cookies across miners.
+            self._session = aiohttp.ClientSession(
+                auth=basic, cookie_jar=aiohttp.CookieJar(unsafe=True),
+                timeout=aiohttp.ClientTimeout(total=10),
+            )
+        return self._session
+
+    async def async_close(self) -> None:
+        if self._session is not None:
+            await self._session.close()
+        self._authenticated = False
+        self._token = None
+
+    async def _login(self) -> None:
+        if self.config.get("auth_mode", "basic") == "basic":
+            self._authenticated = True
+            return
+        session = self._get_session()
+        session.cookie_jar.clear()
+        self._token = None
+        payload = {
+            self.config["username_field"]: self.config["username"],
+            self.config["password_field"]: self.config["password"],
+        }
+        kwargs = {"json" if self.config["auth_mode"] == "json" else "data": payload}
+        async with session.post(self.base_url + self.config["login_path"],
+                                allow_redirects=False, **kwargs) as response:
+            if response.status in (401, 403):
+                raise AuthenticationError("Login rejected")
+            # Do not follow redirects: the cookie is enough to query the API.
+            if response.status in (302, 303) and session.cookie_jar:
+                if self.config.get("token_field"):
+                    raise AuthenticationError("Expected a JSON login token")
+            elif response.status != 200 and response.status != 204:
+                raise MinerApiError("Unexpected login response")
+            elif token_field := self.config.get("token_field"):
+                try:
+                    token = await response.json(content_type=None)
+                    for part in token_field.split("."):
+                        token = token[part]
+                except (ValueError, KeyError, TypeError) as err:
+                    raise AuthenticationError("Login token is missing") from err
+                if not isinstance(token, str) or not token:
+                    raise AuthenticationError("Login token is empty")
+                self._token = token
+            elif not session.cookie_jar:
+                raise AuthenticationError("Login did not create a session cookie")
+        self._authenticated = True
+
+    async def _get(self, path: str) -> dict:
+        headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
+        async with self._get_session().get(self.base_url + path, headers=headers,
+                                           allow_redirects=False) as response:
+            if response.status in (401, 403, 302, 303, 307, 308):
+                raise AuthenticationError("Session expired or credentials rejected")
+            if response.status != 200:
+                raise MinerApiError("Unexpected metrics response")
+            if response.content_type == "text/html":
+                raise AuthenticationError("API returned a login page")
+            try:
+                data = await response.json(content_type=None)
+            except ValueError as err:
+                raise MinerApiError("Metrics response is not JSON") from err
+            if not isinstance(data, dict):
+                raise MinerApiError("Metrics response is not an object")
+            return data
+
+    async def async_get_data(self) -> MinerData:
+        async with self._lock:
+            try:
+                for attempt in range(2):
+                    if not self._authenticated:
+                        await self._login()
+                    try:
+                        # Sequential requests also work with single-worker firmware.
+                        info = await self._get("/info_app")
+                        temperatures = await self._get("/get_chip_temps")
+                        return parse_metrics(info, temperatures)
+                    except AuthenticationError:
+                        self._authenticated = False
+                        if attempt or self.config.get("auth_mode", "basic") == "basic":
+                            raise
+            except (aiohttp.ClientError, TimeoutError) as err:
+                raise MinerApiError("Miner HTTP request failed") from err
+        raise MinerApiError("Could not read miner metrics")
