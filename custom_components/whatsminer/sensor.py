@@ -34,6 +34,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class MinerSensor(MinerEntity, SensorEntity):
+    # Text sensors have no units. HA only annotates this attribute, so our
+    # unit property must have a default before the entity is registered.
+    _attr_native_unit_of_measurement: str | None = None
+
     def __init__(self, coordinator, entry_id, kind, board=None):
         key = kind if board is None else f"board_{board}_{kind}"
         super().__init__(coordinator, entry_id, key)
