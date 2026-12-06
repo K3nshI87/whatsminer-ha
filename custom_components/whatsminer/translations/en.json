@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Connect a Whatsminer",
-        "description": "Enter the device address and credentials. Leave POST form selected to sign in through /admin/login.",
+        "description": "Enter the device address and credentials. Select form for multipart login through /admin/login, as used by the firmware web interface.",
         "data": {
           "host": "Device address (IP or HTTP/HTTPS URL)",
           "username": "Username",

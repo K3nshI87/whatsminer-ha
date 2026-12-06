@@ -96,7 +96,17 @@ class MinerApi:
             self.config["username_field"]: self.config["username"],
             self.config["password_field"]: self.config["password"],
         }
-        kwargs = {"json" if self.config["auth_mode"] == "json" else "data": payload}
+        if self.config["auth_mode"] == "json":
+            kwargs = {"json": payload}
+        else:
+            # Match browser FormData: a dict would be sent as urlencoded data,
+            # which this firmware does not accept as a login form.
+            form = aiohttp.MultipartWriter("form-data")
+            for name, value in payload.items():
+                part = form.append(value)
+                part.set_content_disposition("form-data", name=name)
+                part.headers.pop(aiohttp.hdrs.CONTENT_TYPE, None)
+            kwargs = {"data": form}
         async with session.post(self.base_url + self.config["login_path"],
                                 allow_redirects=False, **kwargs) as response:
             if response.status in (401, 403):
@@ -147,8 +157,8 @@ class MinerApi:
                         await self._login()
                     try:
                         # Sequential requests also work with single-worker firmware.
-                        info = await self._get("/info_app")
-                        temperatures = await self._get("/get_chip_temps")
+                        info = await self._get("/api/info_app")
+                        temperatures = await self._get("/api/get_chip_temps")
                         return parse_metrics(info, temperatures)
                     except AuthenticationError:
                         self._authenticated = False

@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Подключение Whatsminer",
-        "description": "Введите адрес, логин и пароль устройства. Для вашей прошивки оставьте POST form: вход через /admin/login уже настроен.",
+        "description": "Введите адрес, логин и пароль устройства. Для проверенной прошивки выберите form: multipart-вход через /admin/login.",
         "data": {
           "host": "Адрес устройства (IP или HTTP/HTTPS URL)",
           "username": "Логин",

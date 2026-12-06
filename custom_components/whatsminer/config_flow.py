@@ -6,6 +6,12 @@ from homeassistant.config_entries import ConfigFlow
 from .api import DEFAULT_AUTH, AuthenticationError, MinerApi, MinerApiError, normalize_host, validate_auth
 from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
 
+AUTH_METHODS = {
+    "basic": "HTTP Basic",
+    "json": "POST JSON (cookie / Bearer)",
+    "form": "POST multipart (/admin/login)",
+}
+
 
 class WhatsminerConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
@@ -30,10 +36,7 @@ class WhatsminerConfigFlow(ConfigFlow, domain=DOMAIN):
             vol.Required("host"): str,
             vol.Required("username", default="admin"): str,
             vol.Required("password"): str,
-            vol.Required("auth_mode", default="form"): vol.In({
-                "basic": "HTTP Basic", "json": "POST JSON (cookie / Bearer)",
-                "form": "POST form (/admin/login)",
-            }),
+            vol.Required("auth_mode", default="form"): vol.In(AUTH_METHODS),
             vol.Required("scan_interval", default=DEFAULT_SCAN_INTERVAL): vol.All(vol.Coerce(int), vol.Range(min=10, max=3600)),
         }), errors=errors)
 
@@ -82,7 +85,7 @@ class WhatsminerConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = {vol.Required(key, default=self._config.get(key, "")): str for key in fields}
         if step_id == "user":
             schema[vol.Required("scan_interval", default=self._config["scan_interval"])] = vol.All(vol.Coerce(int), vol.Range(min=10, max=3600))
-            schema[vol.Required("auth_mode", default=self._config["auth_mode"])] = vol.In(["basic", "json", "form"])
+            schema[vol.Required("auth_mode", default=self._config["auth_mode"])] = vol.In(AUTH_METHODS)
         return self.async_show_form(step_id=step_id, data_schema=vol.Schema(schema), errors={"base": error})
 
     async def async_step_reauth(self, entry_data):

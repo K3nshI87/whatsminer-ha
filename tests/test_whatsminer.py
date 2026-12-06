@@ -80,6 +80,8 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         self.login_redirect = False
         self.expire_html = False
         self.login_content_type = None
+        self.login_message_only = False
+        self.expected_credentials = {"username": "test-user", "password": "test-pass"}
         self.mode = "cookie"
         self.temperatures_payload = TEMPS
         self.metrics_status = 200
@@ -88,8 +90,11 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.router.add_post("/example-login", self.login)
         app.router.add_post("/admin/login", self.login)
-        app.router.add_get("/info_app", self.read_info)
-        app.router.add_get("/get_chip_temps", self.read_temperatures)
+        app.router.add_get("/api/info_app", self.read_info)
+        app.router.add_get("/api/get_chip_temps", self.read_temperatures)
+        # The real firmware serves its SPA at unprefixed routes, with HTTP 200.
+        app.router.add_get("/info_app", self.spa_page)
+        app.router.add_get("/get_chip_temps", self.spa_page)
         self.runner = web.AppRunner(app)
         await self.runner.setup()
         site = web.TCPSite(self.runner, "127.0.0.1", 0)
@@ -114,15 +119,21 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
     async def login(self, request):
         self.logins += 1
         self.login_content_type = request.content_type
+        if request.path == "/admin/login" and request.content_type != "multipart/form-data":
+            raise web.HTTPUnauthorized()
         payload = await request.json() if request.content_type == "application/json" else await request.post()
-        if self.bad_password or payload != {"username": "test-user", "password": "test-pass"}:
+        if self.bad_password or payload != self.expected_credentials:
             raise web.HTTPUnauthorized()
         response = (web.Response(status=303, headers={"Location": "/admin/"})
                     if self.login_redirect else
-                    web.json_response({"session": {"token": f"token-{self.logins}"}}))
+                    web.json_response({"message": "ok"} if self.login_message_only else
+                                      {"session": {"token": f"token-{self.logins}"}}))
         if self.mode == "cookie":
             response.set_cookie("session", str(self.logins))
         return response
+
+    async def spa_page(self, request):
+        return web.Response(text="<html>MINER application</html>", content_type="text/html")
 
     def authorized(self, request):
         if self.mode == "basic":
@@ -160,7 +171,7 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         self.expire = True
         await client.async_get_data()
         self.assertEqual(self.logins, 2)
-        self.assertEqual(self.requests[-4:], ["/info_app", "/get_chip_temps", "/info_app", "/get_chip_temps"])
+        self.assertEqual(self.requests[-4:], ["/api/info_app", "/api/get_chip_temps", "/api/info_app", "/api/get_chip_temps"])
 
     async def test_nested_bearer_token(self):
         self.mode = "bearer"
@@ -175,8 +186,25 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         client = api_module.MinerApi({"host": self.host, "username": "test-user", "password": "test-pass"})
         self.clients.append(client)
         self.assertEqual((await client.async_get_data()).power, 4456)
-        self.assertEqual(self.login_content_type, "application/x-www-form-urlencoded")
+        self.assertEqual(self.login_content_type, "multipart/form-data")
         self.assertEqual(self.logins, 1)
+
+    async def test_real_firmware_multipart_login_and_api_prefix(self):
+        self.login_message_only = True
+        client = api_module.MinerApi({"host": self.host, "username": "test-user", "password": "test-pass"})
+        self.clients.append(client)
+        data = await client.async_get_data()
+        self.assertEqual(data.hashrate, 223.68)
+        self.assertEqual(len(data.boards), 3)
+        self.assertEqual(self.login_content_type, "multipart/form-data")
+        self.assertEqual(self.requests, ["/api/info_app", "/api/get_chip_temps"])
+
+    async def test_multipart_credentials_preserve_special_characters(self):
+        password = "test + &=\"пароль"
+        self.expected_credentials["password"] = password
+        data = await self.client(auth_mode="form", login_path="/admin/login",
+                                 password=password).async_get_data()
+        self.assertEqual(data.status, "running")
 
     async def test_html_login_page_renews_session(self):
         client = self.client()
