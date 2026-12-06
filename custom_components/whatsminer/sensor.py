@@ -14,6 +14,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         MinerSensor(coordinator, entry.entry_id, "status"),
         MinerSensor(coordinator, entry.entry_id, "average_minimum_temperature"),
         MinerSensor(coordinator, entry.entry_id, "average_maximum_temperature"),
+        MinerSensor(coordinator, entry.entry_id, "errors"),
     ])
     known = set()
 
@@ -51,7 +52,9 @@ class MinerSensor(MinerEntity, SensorEntity):
         if kind == "power":
             self._attr_native_unit_of_measurement = UnitOfPower.WATT
             self._attr_device_class = SensorDeviceClass.POWER
-        if kind != "status":
+        if kind == "errors":
+            self._attr_icon = "mdi:alert-circle-outline"
+        if kind not in ("status", "errors"):
             self._attr_state_class = SensorStateClass.MEASUREMENT
 
     @property
@@ -71,3 +74,16 @@ class MinerSensor(MinerEntity, SensorEntity):
     @property
     def available(self):
         return super().available and self.native_value is not None
+
+    @property
+    def extra_state_attributes(self):
+        if self.kind != "errors" or self.coordinator.data.error_details is None:
+            return None
+        errors = self.coordinator.data.error_details
+        return {
+            "error_count": len(errors),
+            "errors": [
+                {"code": error.code, "reason": error.reason, "timestamp": error.timestamp}
+                for error in errors
+            ],
+        }

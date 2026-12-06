@@ -30,6 +30,29 @@ class BoardTemperature:
 
 
 @dataclass(frozen=True)
+class MinerError:
+    code: str
+    reason: str | None
+    timestamp: str | None
+
+
+def parse_errors(payload: Any) -> tuple[MinerError, ...] | None:
+    """Keep only error details; None means unreadable, () means no errors."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("error-code"), list):
+        return None
+    errors = []
+    for row in payload["error-code"]:
+        if not isinstance(row, dict):
+            return None
+        codes = [key for key in row if isinstance(key, str) and key.isascii() and key.isdecimal()]
+        if not codes:
+            return None
+        for code in codes:
+            errors.append(MinerError(code, text(row.get("reason")), text(row[code])))
+    return tuple(errors)
+
+
+@dataclass(frozen=True)
 class MinerData:
     status: str | None
     hashrate: float | None
@@ -39,6 +62,20 @@ class MinerData:
     version: str | None
     mac: str | None
     boards: dict[int, BoardTemperature]
+    error_details: tuple[MinerError, ...] | None = None
+
+    @property
+    def errors(self) -> str | None:
+        """Fit the HA state limit; full descriptions remain in attributes."""
+        if self.error_details is None:
+            return None
+        if not self.error_details:
+            return "Ошибок нет"
+        summary = "; ".join(
+            f"{error.code}: {error.reason}" if error.reason else error.code
+            for error in self.error_details
+        )
+        return summary if len(summary) <= 255 else summary[:252] + "..."
 
     @property
     def average_minimum_temperature(self) -> float | None:
@@ -53,7 +90,7 @@ class MinerData:
         return fmean(values) if values else None
 
 
-def parse_metrics(info: dict, temperatures: dict) -> MinerData:
+def parse_metrics(info: dict, temperatures: dict, errors: dict | None = None) -> MinerData:
     """Rows in values are chains 0..N, matching chain_info.id in this API."""
     if not isinstance(info, dict) or not isinstance(temperatures, dict):
         raise ValueError("API responses must be JSON objects")
@@ -78,4 +115,5 @@ def parse_metrics(info: dict, temperatures: dict) -> MinerData:
         version=text(info.get("version")),
         mac=text(network.get("macaddr")) if isinstance(network, dict) else None,
         boards=boards,
+        error_details=parse_errors(errors),
     )

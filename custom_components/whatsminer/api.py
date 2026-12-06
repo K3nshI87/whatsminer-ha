@@ -131,21 +131,29 @@ class MinerApi:
                 raise AuthenticationError("Login did not create a session cookie")
         self._authenticated = True
 
-    async def _get(self, path: str) -> dict:
+    async def _get(self, path: str, *, optional: bool = False) -> dict | None:
         headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
         async with self._get_session().get(self.base_url + path, headers=headers,
                                            allow_redirects=False) as response:
             if response.status in (401, 403, 302, 303, 307, 308):
                 raise AuthenticationError("Session expired or credentials rejected")
             if response.status != 200:
+                if optional:
+                    return None
                 raise MinerApiError("Unexpected metrics response")
             if response.content_type == "text/html":
+                if optional:
+                    return None  # Unsupported routes may serve the firmware SPA.
                 raise AuthenticationError("API returned a login page")
             try:
                 data = await response.json(content_type=None)
             except ValueError as err:
+                if optional:
+                    return None
                 raise MinerApiError("Metrics response is not JSON") from err
             if not isinstance(data, dict):
+                if optional:
+                    return None
                 raise MinerApiError("Metrics response is not an object")
             return data
 
@@ -159,7 +167,12 @@ class MinerApi:
                         # Sequential requests also work with single-worker firmware.
                         info = await self._get("/api/info_app")
                         temperatures = await self._get("/api/get_chip_temps")
-                        return parse_metrics(info, temperatures)
+                        try:
+                            errors = await self._get("/api/error_code", optional=True)
+                        except (aiohttp.ClientError, TimeoutError):
+                            # An optional diagnostic failure must not hide metrics.
+                            errors = None
+                        return parse_metrics(info, temperatures, errors)
                     except AuthenticationError:
                         self._authenticated = False
                         if attempt or self.config.get("auth_mode", "basic") == "basic":

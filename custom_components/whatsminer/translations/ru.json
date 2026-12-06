@@ -53,6 +53,9 @@
       },
       "average_maximum_temperature": {
         "name": "Средняя максимальная температура чипов"
+      },
+      "errors": {
+        "name": "Ошибки майнера"
       }
     },
     "binary_sensor": {

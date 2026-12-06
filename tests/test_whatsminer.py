@@ -23,6 +23,10 @@ INFO = {
 }
 # Compact representative rows with extrema from the supplied device response.
 TEMPS = {"values": [[70, 75, 82], [76, 96, 74], [74, 86, 71]]}
+ERRORS = {"error-code": [{
+    "269": "2026-01-02 03:04:05",
+    "reason": "Power input over-current warning. code: 0x1000000000",
+}]}
 
 
 class MetricsTest(unittest.TestCase):
@@ -87,6 +91,45 @@ class MetricsTest(unittest.TestCase):
             self.assertIsNone(data.average_minimum_temperature)
             self.assertIsNone(data.average_maximum_temperature)
 
+    def test_device_error_code_reason_and_timestamp(self):
+        data = metrics.parse_metrics(INFO, TEMPS, ERRORS)
+        self.assertEqual(data.errors, "269: Power input over-current warning. code: 0x1000000000")
+        self.assertEqual(data.error_details, (metrics.MinerError(
+            "269", "Power input over-current warning. code: 0x1000000000", "2026-01-02 03:04:05"
+        ),))
+
+    def test_no_errors_is_distinct_from_unreadable_errors(self):
+        self.assertEqual(metrics.parse_metrics(INFO, TEMPS, {"error-code": []}).errors, "Ошибок нет")
+        for payload in (None, {}, [], {"error-code": None}, {"error-code": [None]},
+                        {"error-code": [{}]}, {"error-code": [{"reason": "unknown"}]}):
+            self.assertIsNone(metrics.parse_metrics(INFO, TEMPS, payload).errors)
+
+    def test_multiple_errors_and_long_state_preserve_full_details(self):
+        reason = "Warning " * 100
+        data = metrics.parse_metrics(INFO, TEMPS, {"error-code": [
+            {"100": "first date", "reason": reason},
+            {"200": "second date", "reason": "Another warning"},
+        ]})
+        self.assertEqual(len(data.errors), 255)
+        self.assertTrue(data.errors.endswith("..."))
+        self.assertEqual(len(data.error_details), 2)
+        self.assertEqual(data.error_details[0].reason, reason.strip())
+        self.assertEqual(data.error_details[1].code, "200")
+
+    def test_error_without_description_still_shows_its_code(self):
+        data = metrics.parse_metrics(INFO, TEMPS, {"error-code": [{"269": None}]})
+        self.assertEqual(data.errors, "269")
+
+    def test_error_parser_keeps_only_allowed_fields(self):
+        from dataclasses import asdict
+
+        data = metrics.parse_metrics(INFO, TEMPS, {"error-code": [{
+            "269": "example date", "reason": "Example warning", "token": "test-secret",
+        }], "private": "ignored"})
+        self.assertEqual(asdict(data.error_details[0]), {
+            "code": "269", "reason": "Example warning", "timestamp": "example date",
+        })
+
 
 class ApiTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -101,6 +144,10 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         self.mode = "cookie"
         self.temperatures_payload = TEMPS
         self.metrics_status = 200
+        self.error_status = 200
+        self.error_payload = {"error-code": []}
+        self.error_html = False
+        self.expire_errors = False
         self.requests = []
         self.clients = []
         app = web.Application()
@@ -108,6 +155,7 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         app.router.add_post("/admin/login", self.login)
         app.router.add_get("/api/info_app", self.read_info)
         app.router.add_get("/api/get_chip_temps", self.read_temperatures)
+        app.router.add_get("/api/error_code", self.read_errors)
         # The real firmware serves its SPA at unprefixed routes, with HTTP 200.
         app.router.add_get("/info_app", self.spa_page)
         app.router.add_get("/get_chip_temps", self.spa_page)
@@ -179,6 +227,17 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
             raise web.HTTPUnauthorized()
         return web.json_response(self.temperatures_payload)
 
+    async def read_errors(self, request):
+        self.requests.append(request.path)
+        if self.expire_errors:
+            self.expire_errors = False
+            raise web.HTTPUnauthorized()
+        if not self.authorized(request):
+            raise web.HTTPUnauthorized()
+        if self.error_html:
+            return await self.spa_page(request)
+        return web.json_response(self.error_payload, status=self.error_status)
+
     async def test_cookie_login_reused_and_session_renewed(self):
         client = self.client()
         self.assertEqual((await client.async_get_data()).power, 4456)
@@ -187,7 +246,7 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         self.expire = True
         await client.async_get_data()
         self.assertEqual(self.logins, 2)
-        self.assertEqual(self.requests[-4:], ["/api/info_app", "/api/get_chip_temps", "/api/info_app", "/api/get_chip_temps"])
+        self.assertEqual(self.requests[-5:], ["/api/info_app", "/api/get_chip_temps", "/api/info_app", "/api/get_chip_temps", "/api/error_code"])
 
     async def test_nested_bearer_token(self):
         self.mode = "bearer"
@@ -213,7 +272,7 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data.hashrate, 223.68)
         self.assertEqual(len(data.boards), 3)
         self.assertEqual(self.login_content_type, "multipart/form-data")
-        self.assertEqual(self.requests, ["/api/info_app", "/api/get_chip_temps"])
+        self.assertEqual(self.requests, ["/api/info_app", "/api/get_chip_temps", "/api/error_code"])
 
     async def test_multipart_credentials_preserve_special_characters(self):
         password = "test + &=\"пароль"
@@ -278,6 +337,55 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         await client.async_close()
         self.assertTrue(session.closed)
         self.assertEqual((await client.async_get_data()).power, 4456)
+        self.assertEqual(self.logins, 2)
+
+    async def test_error_appears_and_clears_on_next_poll(self):
+        client = self.client()
+        self.error_payload = ERRORS
+        self.assertTrue((await client.async_get_data()).errors.startswith("269:"))
+        self.error_payload = {"error-code": []}
+        self.assertEqual((await client.async_get_data()).errors, "Ошибок нет")
+        self.assertEqual(self.logins, 1)
+
+    async def test_optional_error_endpoint_failure_preserves_metrics(self):
+        client = self.client()
+        for status in (404, 405, 500, 503):
+            with self.subTest(status=status):
+                self.error_status = status
+                data = await client.async_get_data()
+                self.assertEqual(data.hashrate, 223.68)
+                self.assertIsNone(data.errors)
+        self.assertEqual(self.logins, 1)
+
+    async def test_unsupported_error_route_serving_html_preserves_metrics(self):
+        self.error_html = True
+        data = await self.client().async_get_data()
+        self.assertEqual(data.power, 4456)
+        self.assertIsNone(data.errors)
+        self.assertEqual(self.logins, 1)
+
+    async def test_malformed_error_response_recovers_without_reauth(self):
+        client = self.client()
+        for payload in ([], {"error-code": [False]}):
+            self.error_payload = payload
+            data = await client.async_get_data()
+            self.assertEqual(data.power, 4456)
+            self.assertIsNone(data.errors)
+        self.error_payload = {"error-code": []}
+        self.assertEqual((await client.async_get_data()).errors, "Ошибок нет")
+        self.assertEqual(self.logins, 1)
+
+    async def test_expired_session_at_errors_repeats_complete_poll_once(self):
+        self.expire_errors = True
+        data = await self.client().async_get_data()
+        self.assertEqual(data.errors, "Ошибок нет")
+        self.assertEqual(self.logins, 2)
+        self.assertEqual(self.requests, ["/api/info_app", "/api/get_chip_temps", "/api/error_code"] * 2)
+
+    async def test_error_authentication_failure_is_not_swallowed(self):
+        self.error_status = 403
+        with self.assertRaises(api_module.AuthenticationError):
+            await self.client().async_get_data()
         self.assertEqual(self.logins, 2)
 
 

@@ -53,6 +53,9 @@
       },
       "average_maximum_temperature": {
         "name": "Average maximum chip temperature"
+      },
+      "errors": {
+        "name": "Miner errors"
       }
     },
     "binary_sensor": {
