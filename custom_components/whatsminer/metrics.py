@@ -36,6 +36,45 @@ class MinerError:
     timestamp: str | None
 
 
+def positive_integer(value: Any) -> int | None:
+    if type(value) is int:
+        return value if value > 0 else None
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdecimal():
+        result = int(value.strip())
+        return result if result > 0 else None
+    return None
+
+
+@dataclass(frozen=True)
+class TuningProfile:
+    power: int
+    rate: float | None
+    freq: float | None
+
+
+def parse_profiles(payload: Any) -> tuple[TuningProfile, ...] | None:
+    if not isinstance(payload, dict) or not isinstance(payload.get("profiles"), list):
+        return None
+    profiles = {}
+    for row in payload["profiles"]:
+        if not isinstance(row, dict) or (power := positive_integer(row.get("power"))) is None:
+            return None
+        if power in profiles:
+            return None
+        profiles[power] = TuningProfile(power, number(row.get("rate")), number(row.get("freq")))
+    return tuple(profiles[power] for power in sorted(profiles))
+
+
+def parse_profile_power(payload: Any) -> int | None:
+    """Only normal power profiles (type 0) have a confirmed selection protocol."""
+    if not isinstance(payload, dict):
+        return None
+    mode = payload.get("type")
+    if not ((type(mode) is int and mode == 0) or (isinstance(mode, str) and mode.strip() == "0")):
+        return None
+    return positive_integer(payload.get("power"))
+
+
 def parse_errors(payload: Any) -> tuple[MinerError, ...] | None:
     """Keep only error details; None means unreadable, () means no errors."""
     if not isinstance(payload, dict) or not isinstance(payload.get("error-code"), list):
@@ -63,6 +102,8 @@ class MinerData:
     mac: str | None
     boards: dict[int, BoardTemperature]
     error_details: tuple[MinerError, ...] | None = None
+    profiles: tuple[TuningProfile, ...] | None = None
+    profile_power: int | None = None
 
     @property
     def errors(self) -> str | None:
@@ -90,7 +131,8 @@ class MinerData:
         return fmean(values) if values else None
 
 
-def parse_metrics(info: dict, temperatures: dict, errors: dict | None = None) -> MinerData:
+def parse_metrics(info: dict, temperatures: dict, errors: dict | None = None,
+                  profiles: dict | None = None, profile_state: dict | None = None) -> MinerData:
     """Rows in values are chains 0..N, matching chain_info.id in this API."""
     if not isinstance(info, dict) or not isinstance(temperatures, dict):
         raise ValueError("API responses must be JSON objects")
@@ -116,4 +158,6 @@ def parse_metrics(info: dict, temperatures: dict, errors: dict | None = None) ->
         mac=text(network.get("macaddr")) if isinstance(network, dict) else None,
         boards=boards,
         error_details=parse_errors(errors),
+        profiles=parse_profiles(profiles),
+        profile_power=parse_profile_power(profile_state),
     )

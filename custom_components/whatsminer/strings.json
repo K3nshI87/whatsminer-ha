@@ -79,6 +79,11 @@
       "clear_errors": {
         "name": "Clear errors"
       }
+    },
+    "select": {
+      "tuning_profile": {
+        "name": "Tuning profile"
+      }
     }
   },
   "exceptions": {
@@ -87,6 +92,9 @@
     },
     "command_auth_failed": {
       "message": "Authentication failed while sending the command. Update the integration credentials."
+    },
+    "invalid_profile": {
+      "message": "This profile is not offered by the miner."
     }
   }
 }

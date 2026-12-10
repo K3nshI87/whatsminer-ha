@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from .metrics import MinerData, parse_metrics
+from .metrics import MinerData, parse_metrics, parse_profiles
 
 
 DEFAULT_AUTH = {
@@ -166,11 +166,14 @@ class MinerApi:
 
     async def _send_command(self, command: str) -> None:
         method, path = COMMANDS[command]
+        await self._send_mutation(method, path, {} if command == "reboot" else None)
+
+    async def _send_mutation(self, method: str, path: str, payload: dict | None,
+                             *, require_success: bool = False) -> None:
         headers = {"Content-Type": "application/json"}
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
-        # Match the firmware web client: reboot sends {}, other commands no body.
-        kwargs = {"json": {}} if command == "reboot" else {}
+        kwargs = {"json": payload} if payload is not None else {}
         async with self._get_session().request(
             method, self.base_url + path, headers=headers,
             allow_redirects=False, **kwargs,
@@ -182,6 +185,7 @@ class MinerApi:
             body = await response.read()
             if response.content_type == "text/html" or body.lstrip().startswith(b"<"):
                 raise MinerApiError("Unexpected command response; result is unknown")
+            result = None
             if body and response.content_type == "application/json":
                 try:
                     result = await response.json()
@@ -193,6 +197,37 @@ class MinerApi:
                     or result.get("status") in ("error", "failed", "failure")
                 )):
                     raise MinerApiError("Miner rejected the command")
+            if require_success and not (isinstance(result, dict) and result.get("success") is True):
+                raise MinerApiError("Profile selection was not confirmed")
+
+    async def async_apply_profile(self, power: int) -> None:
+        if type(power) is not int or power <= 0:
+            raise MinerApiError("Invalid profile power")
+        async with self._lock:
+            try:
+                for attempt in range(2):
+                    if not self._authenticated:
+                        await self._login()
+                    try:
+                        profiles = parse_profiles(await self._get("/api/profiles"))
+                        if not profiles or power not in {profile.power for profile in profiles}:
+                            raise MinerApiError("Profile is not offered by this miner")
+                        await self._send_mutation("POST", "/api/tune/v4/apply", {
+                            "profile": power, "ut_speed": 0, "profile_type": 0,
+                        }, require_success=True)
+                        return
+                    except AuthenticationError:
+                        self._authenticated = False
+                        if attempt or self.config["auth_mode"] == "basic":
+                            raise
+            except (aiohttp.ClientError, TimeoutError) as err:
+                raise MinerApiError("No profile confirmation; result is unknown") from err
+
+    async def _optional_data(self, path: str) -> dict | None:
+        try:
+            return await self._get(path, optional=True)
+        except (aiohttp.ClientError, TimeoutError):
+            return None
 
     async def async_command(self, command: str) -> None:
         """Send one explicit action, serialized with polling for this miner."""
@@ -225,12 +260,10 @@ class MinerApi:
                         # Sequential requests also work with single-worker firmware.
                         info = await self._get("/api/info_app")
                         temperatures = await self._get("/api/get_chip_temps")
-                        try:
-                            errors = await self._get("/api/error_code", optional=True)
-                        except (aiohttp.ClientError, TimeoutError):
-                            # An optional diagnostic failure must not hide metrics.
-                            errors = None
-                        return parse_metrics(info, temperatures, errors)
+                        errors = await self._optional_data("/api/error_code")
+                        profiles = await self._optional_data("/api/profiles")
+                        profile_state = await self._optional_data("/api/profile_v0")
+                        return parse_metrics(info, temperatures, errors, profiles, profile_state)
                     except AuthenticationError:
                         self._authenticated = False
                         if attempt or self.config.get("auth_mode", "basic") == "basic":

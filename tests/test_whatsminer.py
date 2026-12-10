@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import importlib
+import json
 from pathlib import Path
 import sys
 import types
@@ -29,6 +30,8 @@ ERRORS = {"error-code": [{
     "269": "2026-01-02 03:04:05",
     "reason": "Power input over-current warning. code: 0x1000000000",
 }]}
+PROFILES = {"profiles": [{"power": 2000, "rate": 57142, "freq": 462},
+                         {"power": 3450, "rate": 98592, "freq": 798}]}
 
 
 class MetricsTest(unittest.TestCase):
@@ -151,6 +154,9 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         self.error_html = False
         self.expire_errors = False
         self.command_status = 200
+        self.profiles_payload = PROFILES
+        self.profiles_status = 200
+        self.profile_state = {"power": "3450", "type": "0", "tune_value": "3450 W"}
         self.command_payload = {"success": True}
         self.command_reply = "json"
         self.command_delay = 0
@@ -165,6 +171,9 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         app.router.add_get("/api/info_app", self.read_info)
         app.router.add_get("/api/get_chip_temps", self.read_temperatures)
         app.router.add_get("/api/error_code", self.read_errors)
+        app.router.add_get("/api/profiles", self.read_profiles)
+        app.router.add_get("/api/profile_v0", self.read_profile_state)
+        app.router.add_post("/api/tune/v4/apply", self.command)
         for method, path in api_module.COMMANDS.values():
             app.router.add_route(method, path, self.command)
         app.router.add_get("/redirect-target", self.redirect_target)
@@ -273,6 +282,18 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
             return web.Response(status=204)
         return web.json_response(self.command_payload, status=self.command_status)
 
+    async def read_profiles(self, request):
+        self.requests.append(request.path)
+        if not self.authorized(request):
+            raise web.HTTPUnauthorized()
+        return web.json_response(self.profiles_payload, status=self.profiles_status)
+
+    async def read_profile_state(self, request):
+        self.requests.append(request.path)
+        if not self.authorized(request):
+            raise web.HTTPUnauthorized()
+        return web.json_response(self.profile_state)
+
     async def redirect_target(self, request):
         self.redirect_visits += 1
         return web.json_response({"success": True})
@@ -285,7 +306,7 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         self.expire = True
         await client.async_get_data()
         self.assertEqual(self.logins, 2)
-        self.assertEqual(self.requests[-5:], ["/api/info_app", "/api/get_chip_temps", "/api/info_app", "/api/get_chip_temps", "/api/error_code"])
+        self.assertEqual(self.requests[-7:], ["/api/info_app", "/api/get_chip_temps", "/api/info_app", "/api/get_chip_temps", "/api/error_code", "/api/profiles", "/api/profile_v0"])
 
     async def test_nested_bearer_token(self):
         self.mode = "bearer"
@@ -311,7 +332,7 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data.hashrate, 223.68)
         self.assertEqual(len(data.boards), 3)
         self.assertEqual(self.login_content_type, "multipart/form-data")
-        self.assertEqual(self.requests, ["/api/info_app", "/api/get_chip_temps", "/api/error_code"])
+        self.assertEqual(self.requests, ["/api/info_app", "/api/get_chip_temps", "/api/error_code", "/api/profiles", "/api/profile_v0"])
 
     async def test_multipart_credentials_preserve_special_characters(self):
         password = "test + &=\"пароль"
@@ -419,7 +440,8 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         data = await self.client().async_get_data()
         self.assertEqual(data.errors, "Ошибок нет")
         self.assertEqual(self.logins, 2)
-        self.assertEqual(self.requests, ["/api/info_app", "/api/get_chip_temps", "/api/error_code"] * 2)
+        self.assertEqual(self.requests, ["/api/info_app", "/api/get_chip_temps", "/api/error_code"] +
+                         ["/api/info_app", "/api/get_chip_temps", "/api/error_code", "/api/profiles", "/api/profile_v0"])
 
     async def test_error_authentication_failure_is_not_swallowed(self):
         self.error_status = 403
@@ -523,9 +545,83 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         client = self.client()
         await asyncio.gather(client.async_get_data(), client.async_command("stop"))
         self.assertEqual(self.requests, [
-            "/api/info_app", "/api/get_chip_temps", "/api/error_code", "/api/suspend"
+            "/api/info_app", "/api/get_chip_temps", "/api/error_code", "/api/profiles", "/api/profile_v0", "/api/suspend"
         ])
         self.assertEqual(self.logins, 1)
+
+    async def test_profile_apply_matches_captured_request(self):
+        await self.client().async_apply_profile(3450)
+        method, path, body = self.command_requests[0]
+        self.assertEqual((method, path), ("POST", "/api/tune/v4/apply"))
+        self.assertEqual(json.loads(body), {"profile": 3450, "ut_speed": 0, "profile_type": 0})
+        self.assertEqual(len(self.command_requests), 1)
+
+    async def test_profile_not_offered_or_invalid_never_applied(self):
+        client = self.client()
+        for value in (True, 0, -1, "3450", 3450.5, 4000):
+            with self.subTest(value=value), self.assertRaises(api_module.MinerApiError):
+                await client.async_apply_profile(value)
+        self.assertEqual(self.command_requests, [])
+
+    async def test_profile_list_refreshed_before_every_apply(self):
+        client = self.client()
+        await client.async_get_data()
+        self.profiles_payload = {"profiles": [{"power": 2000}]}
+        with self.assertRaises(api_module.MinerApiError):
+            await client.async_apply_profile(3450)
+        self.assertEqual(self.command_requests, [])
+
+    async def test_profile_changes_read_back_from_device(self):
+        client = self.client()
+        data = await client.async_get_data()
+        self.assertEqual(data.profile_power, 3450)
+        self.assertEqual([p.power for p in data.profiles], [2000, 3450])
+        self.profile_state = {"power": "2000", "type": "0", "tune_value": "2000 W"}
+        self.assertEqual((await client.async_get_data()).profile_power, 2000)
+
+    async def test_profile_endpoint_failure_preserves_metrics(self):
+        self.profiles_status = 404
+        data = await self.client().async_get_data()
+        self.assertEqual(data.power, 4456)
+        self.assertIsNone(data.profiles)
+
+    async def test_profile_auth_rejection_renews_once(self):
+        self.expire_command = True
+        await self.client().async_apply_profile(3450)
+        self.assertEqual(self.logins, 2)
+        self.assertEqual(len(self.command_requests), 2)
+
+    async def test_profile_rejection_or_missing_receipt_not_replayed(self):
+        client = self.client()
+        for payload in ({"success": False}, {"message": "ok"}):
+            self.command_payload = payload
+            before = len(self.command_requests)
+            with self.assertRaises(api_module.MinerApiError):
+                await client.async_apply_profile(3450)
+            self.assertEqual(len(self.command_requests), before + 1)
+
+    async def test_profile_disconnect_not_replayed(self):
+        self.command_reply = "disconnect"
+        with self.assertRaises(api_module.MinerApiError):
+            await self.client().async_apply_profile(3450)
+        self.assertEqual(len(self.command_requests), 1)
+
+
+class ProfileParsingTest(unittest.TestCase):
+    def test_sorting_and_unsupported_shapes(self):
+        self.assertEqual([p.power for p in metrics.parse_profiles({"profiles": [
+            {"power": 3450}, {"power": 2000}]
+        })], [2000, 3450])
+        for payload in (None, {}, {"profiles": [None]}, {"profiles": [{"power": True}]},
+                        {"profiles": [{"power": 2000}, {"power": 2000}]},
+                        {"profiles": [{"power": -1}]}):
+            self.assertIsNone(metrics.parse_profiles(payload))
+
+    def test_current_profile_only_for_confirmed_type(self):
+        self.assertEqual(metrics.parse_profile_power({"power": "3450", "type": "0"}), 3450)
+        for payload in ({"power": "3450", "type": "1"}, {"power": 3450},
+                        {"power": True, "type": "0"}, None):
+            self.assertIsNone(metrics.parse_profile_power(payload))
 
 
 if __name__ == "__main__":
