@@ -65,12 +65,13 @@ def parse_profiles(payload: Any) -> tuple[TuningProfile, ...] | None:
     return tuple(profiles[power] for power in sorted(profiles))
 
 
-def parse_profile_power(payload: Any) -> int | None:
-    """Only normal power profiles (type 0) have a confirmed selection protocol."""
-    if not isinstance(payload, dict):
+def parse_profile_power(payload: Any, profile_type: int = 0) -> int | None:
+    """Read the profile identifier only for the requested, confirmed mode."""
+    if type(profile_type) is not int or profile_type not in (0, 1) or not isinstance(payload, dict):
         return None
     mode = payload.get("type")
-    if not ((type(mode) is int and mode == 0) or (isinstance(mode, str) and mode.strip() == "0")):
+    if not ((type(mode) is int and mode == profile_type)
+            or (isinstance(mode, str) and mode.strip() == str(profile_type))):
         return None
     return positive_integer(payload.get("power"))
 
@@ -104,6 +105,7 @@ class MinerData:
     error_details: tuple[MinerError, ...] | None = None
     profiles: tuple[TuningProfile, ...] | None = None
     profile_power: int | None = None
+    profile_hashrate_power: int | None = None
 
     @property
     def errors(self) -> str | None:
@@ -160,4 +162,5 @@ def parse_metrics(info: dict, temperatures: dict, errors: dict | None = None,
         error_details=parse_errors(errors),
         profiles=parse_profiles(profiles),
         profile_power=parse_profile_power(profile_state),
+        profile_hashrate_power=parse_profile_power(profile_state, 1),
     )

@@ -83,6 +83,9 @@
     "select": {
       "tuning_profile": {
         "name": "Профиль тюнинга"
+      },
+      "hashrate_profile": {
+        "name": "Профиль по хешрейту"
       }
     }
   },

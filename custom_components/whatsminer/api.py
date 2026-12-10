@@ -200,7 +200,9 @@ class MinerApi:
             if require_success and not (isinstance(result, dict) and result.get("success") is True):
                 raise MinerApiError("Profile selection was not confirmed")
 
-    async def async_apply_profile(self, power: int) -> None:
+    async def async_apply_profile(self, power: int, profile_type: int = 0) -> None:
+        if type(profile_type) is not int or profile_type not in (0, 1):
+            raise MinerApiError("Unsupported profile type")
         if type(power) is not int or power <= 0:
             raise MinerApiError("Invalid profile power")
         async with self._lock:
@@ -210,10 +212,12 @@ class MinerApi:
                         await self._login()
                     try:
                         profiles = parse_profiles(await self._get("/api/profiles"))
-                        if not profiles or power not in {profile.power for profile in profiles}:
+                        offered = {profile.power for profile in profiles or ()
+                                   if profile_type == 0 or (profile.rate is not None and profile.rate > 0)}
+                        if power not in offered:
                             raise MinerApiError("Profile is not offered by this miner")
                         await self._send_mutation("POST", "/api/tune/v4/apply", {
-                            "profile": power, "ut_speed": 0, "profile_type": 0,
+                            "profile": power, "ut_speed": 0, "profile_type": profile_type,
                         }, require_success=True)
                         return
                     except AuthenticationError:

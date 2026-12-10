@@ -10,7 +10,7 @@ if HAS_HOME_ASSISTANT:
 
     from custom_components.whatsminer.api import AuthenticationError, MinerApiError
     from custom_components.whatsminer.metrics import parse_metrics
-    from custom_components.whatsminer.select import MinerProfileSelect
+    from custom_components.whatsminer.select import MinerProfileSelect, async_setup_entry
 
 
 @unittest.skipUnless(HAS_HOME_ASSISTANT, "Home Assistant is installed in the dedicated CI job")
@@ -29,6 +29,44 @@ class ProfileSelectTest(unittest.IsolatedAsyncioTestCase):
             async_request_refresh=AsyncMock(),
         )
         self.entity = MinerProfileSelect(self.coordinator, "test-entry")
+
+    async def test_setup_preserves_power_entity_and_adds_hashrate(self):
+        add = Mock()
+        await async_setup_entry(None, SimpleNamespace(runtime_data=self.coordinator,
+                                                      entry_id="test-entry"), add)
+        entities = add.call_args.args[0]
+        self.assertEqual([entity.unique_id for entity in entities],
+                         ["test-entry_tuning_profile", "test-entry_hashrate_profile"])
+
+    async def test_hashrate_options_readback_and_apply(self):
+        self.coordinator.data = parse_metrics(
+            {"miner_status": "running"}, {"values": []},
+            profiles={"profiles": [{"power": 3425, "rate": 103796},
+                                    {"power": 3450, "rate": 104545}]},
+            profile_state={"power": "3425", "type": "1", "tune_value": "103796 GH/s"},
+        )
+        entity = MinerProfileSelect(self.coordinator, "test-entry", 1)
+        self.assertEqual(entity.options, ["103.796 TH/s (3425 W)", "104.545 TH/s (3450 W)"])
+        self.assertEqual(entity.current_option, "103.796 TH/s (3425 W)")
+        self.assertIsNone(self.entity.current_option)
+        self.assertTrue(entity.available)
+        await entity.async_select_option("104.545 TH/s (3450 W)")
+        self.coordinator.api.async_apply_profile.assert_awaited_once_with(3450, profile_type=1)
+        self.coordinator.async_request_refresh.assert_awaited_once()
+        self.assertEqual(entity.current_option, "103.796 TH/s (3425 W)")
+        with self.assertRaises(ServiceValidationError):
+            await entity.async_select_option("100 TH/s")
+        self.assertEqual(self.coordinator.api.async_apply_profile.await_count, 1)
+
+    async def test_missing_hashrates_only_disables_hashrate_selection(self):
+        entity = MinerProfileSelect(self.coordinator, "test-entry", 1)
+        self.assertFalse(entity.available)
+        self.assertEqual(entity.options, [])
+        self.assertIsNone(entity.current_option)
+        self.assertTrue(self.entity.available)
+        self.coordinator.data = self.data(mode="2")
+        self.assertIsNone(entity.current_option)
+        self.assertIsNone(self.entity.current_option)
 
     async def test_options_and_current_profile_follow_device(self):
         self.assertEqual(self.entity.options, ["2000 W", "3450 W"])

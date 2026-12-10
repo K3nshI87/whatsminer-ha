@@ -83,6 +83,9 @@
     "select": {
       "tuning_profile": {
         "name": "Tuning profile"
+      },
+      "hashrate_profile": {
+        "name": "Hashrate profile"
       }
     }
   },

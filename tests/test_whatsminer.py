@@ -556,6 +556,38 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(body), {"profile": 3450, "ut_speed": 0, "profile_type": 0})
         self.assertEqual(len(self.command_requests), 1)
 
+    async def test_hashrate_profile_matches_capture_and_readback(self):
+        self.profiles_payload = {"profiles": [{"power": 3425, "rate": 103796, "freq": 710}]}
+        self.profile_state = {"power": "3425", "type": "1", "tune_value": "103796 GH/s"}
+        client = self.client()
+        await client.async_apply_profile(3425, profile_type=1)
+        self.assertEqual(json.loads(self.command_requests[0][2]),
+                         {"profile": 3425, "ut_speed": 0, "profile_type": 1})
+        data = await client.async_get_data()
+        self.assertEqual(data.profile_hashrate_power, 3425)
+        self.assertIsNone(data.profile_power)
+        self.profile_state = {"power": "3425", "type": "0"}
+        data = await client.async_get_data()
+        self.assertIsNone(data.profile_hashrate_power)
+        self.assertEqual(data.profile_power, 3425)
+
+    async def test_hashrate_requires_valid_rate_and_confirmed_type(self):
+        client = self.client()
+        for mode in (True, False, 2, -1, "1", None):
+            with self.subTest(mode=mode), self.assertRaises(api_module.MinerApiError):
+                await client.async_apply_profile(3450, profile_type=mode)
+        for rate in (None, 0, -1, True, "nan", "inf"):
+            self.profiles_payload = {"profiles": [{"power": 3450, "rate": rate}]}
+            with self.subTest(rate=rate), self.assertRaises(api_module.MinerApiError):
+                await client.async_apply_profile(3450, profile_type=1)
+        self.assertEqual(self.command_requests, [])
+
+    async def test_hashrate_uncertain_response_is_not_replayed(self):
+        self.command_reply = "disconnect"
+        with self.assertRaises(api_module.MinerApiError):
+            await self.client().async_apply_profile(3450, profile_type=1)
+        self.assertEqual(len(self.command_requests), 1)
+
     async def test_profile_not_offered_or_invalid_never_applied(self):
         client = self.client()
         for value in (True, 0, -1, "3450", 3450.5, 4000):
