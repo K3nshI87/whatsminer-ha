@@ -82,10 +82,16 @@
     },
     "select": {
       "tuning_profile": {
-        "name": "Tuning profile"
+        "name": "Tuning profile",
+        "state": {
+          "not_selected": "No profile selected"
+        }
       },
       "hashrate_profile": {
-        "name": "Hashrate profile"
+        "name": "Hashrate profile",
+        "state": {
+          "not_selected": "No profile selected"
+        }
       }
     }
   },

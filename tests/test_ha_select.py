@@ -10,7 +10,7 @@ if HAS_HOME_ASSISTANT:
 
     from custom_components.whatsminer.api import AuthenticationError, MinerApiError
     from custom_components.whatsminer.metrics import parse_metrics
-    from custom_components.whatsminer.select import MinerProfileSelect, async_setup_entry
+    from custom_components.whatsminer.select import NOT_SELECTED, MinerProfileSelect, async_setup_entry
 
 
 @unittest.skipUnless(HAS_HOME_ASSISTANT, "Home Assistant is installed in the dedicated CI job")
@@ -48,7 +48,7 @@ class ProfileSelectTest(unittest.IsolatedAsyncioTestCase):
         entity = MinerProfileSelect(self.coordinator, "test-entry", 1)
         self.assertEqual(entity.options, ["103.796 TH/s (3425 W)", "104.545 TH/s (3450 W)"])
         self.assertEqual(entity.current_option, "103.796 TH/s (3425 W)")
-        self.assertIsNone(self.entity.current_option)
+        self.assertEqual(self.entity.current_option, NOT_SELECTED)
         self.assertTrue(entity.available)
         await entity.async_select_option("104.545 TH/s (3450 W)")
         self.coordinator.api.async_apply_profile.assert_awaited_once_with(3450, profile_type=1)
@@ -66,7 +66,41 @@ class ProfileSelectTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.entity.available)
         self.coordinator.data = self.data(mode="2")
         self.assertIsNone(entity.current_option)
-        self.assertIsNone(self.entity.current_option)
+        self.assertEqual(self.entity.current_option, NOT_SELECTED)
+
+    async def test_placeholder_is_display_only_and_never_resets_profile(self):
+        self.coordinator.data = self.data(mode="1")
+        self.assertEqual(self.entity.current_option, NOT_SELECTED)
+        self.assertEqual(self.entity.options, [NOT_SELECTED, "2000 W", "3450 W"])
+        await self.entity.async_select_option(NOT_SELECTED)
+        self.coordinator.api.async_apply_profile.assert_not_awaited()
+        self.coordinator.async_request_refresh.assert_not_awaited()
+        await self.entity.async_select_option("3450 W")
+        self.coordinator.api.async_apply_profile.assert_awaited_once_with(3450)
+        # Until the device confirms its mode, the placeholder remains selected.
+        self.assertEqual(self.entity.current_option, NOT_SELECTED)
+        self.coordinator.data = self.data("3450", "0")
+        self.assertEqual(self.entity.current_option, "3450 W")
+        self.assertNotIn(NOT_SELECTED, self.entity.options)
+        with self.assertRaises(ServiceValidationError):
+            await self.entity.async_select_option(NOT_SELECTED)
+        self.assertEqual(self.coordinator.api.async_apply_profile.await_count, 1)
+
+    async def test_hashrate_placeholder_and_unavailable_catalog(self):
+        self.coordinator.data = parse_metrics(
+            {"miner_status": "running"}, {"values": []},
+            profiles={"profiles": [{"power": 3425, "rate": 103796}]},
+            profile_state={"power": "3425", "type": "0"},
+        )
+        entity = MinerProfileSelect(self.coordinator, "test-entry", 1)
+        self.assertEqual(entity.current_option, NOT_SELECTED)
+        self.assertIn(NOT_SELECTED, entity.options)
+        await entity.async_select_option(NOT_SELECTED)
+        self.coordinator.api.async_apply_profile.assert_not_awaited()
+        self.coordinator.data = self.data(profiles=False)
+        self.assertFalse(entity.available)
+        self.assertIsNone(entity.current_option)
+        self.assertEqual(entity.options, [])
 
     async def test_options_and_current_profile_follow_device(self):
         self.assertEqual(self.entity.options, ["2000 W", "3450 W"])
@@ -89,7 +123,7 @@ class ProfileSelectTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_missing_profiles_or_unsupported_current_type(self):
         self.coordinator.data = self.data(mode="1")
-        self.assertIsNone(self.entity.current_option)
+        self.assertEqual(self.entity.current_option, NOT_SELECTED)
         self.coordinator.data = self.data(profiles=False)
         self.assertFalse(self.entity.available)
         self.assertEqual(self.entity.options, [])

@@ -82,10 +82,16 @@
     },
     "select": {
       "tuning_profile": {
-        "name": "Профиль тюнинга"
+        "name": "Профиль тюнинга",
+        "state": {
+          "not_selected": "Не выбран профиль"
+        }
       },
       "hashrate_profile": {
-        "name": "Профиль по хешрейту"
+        "name": "Профиль по хешрейту",
+        "state": {
+          "not_selected": "Не выбран профиль"
+        }
       }
     }
   },

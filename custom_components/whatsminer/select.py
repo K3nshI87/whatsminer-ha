@@ -6,6 +6,8 @@ from .api import AuthenticationError, MinerApiError
 from .const import DOMAIN
 from .entity import MinerEntity
 
+NOT_SELECTED = "not_selected"
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities([MinerProfileSelect(entry.runtime_data, entry.entry_id, mode)
@@ -32,20 +34,31 @@ class MinerProfileSelect(MinerEntity, SelectEntity):
 
     @property
     def options(self):
-        return list(self._offered_profiles())
+        profiles = self._offered_profiles()
+        if profiles and self._current_profile() is None:
+            return [NOT_SELECTED, *profiles]
+        return list(profiles)
 
-    @property
-    def current_option(self):
+    def _current_profile(self):
         power = (self.coordinator.data.profile_power if self.profile_type == 0 else
                  self.coordinator.data.profile_hashrate_power)
         return next((label for label, value in self._offered_profiles().items()
                      if value == power), None)
 
     @property
+    def current_option(self):
+        if not self._offered_profiles():
+            return None
+        return self._current_profile() or NOT_SELECTED
+
+    @property
     def available(self):
         return super().available and bool(self._offered_profiles())
 
     async def async_select_option(self, option):
+        # Display-only placeholder: never send it as a tuning command.
+        if option == NOT_SELECTED and option in self.options:
+            return
         profiles = self._offered_profiles()
         if option not in profiles:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_profile")
