@@ -1,7 +1,7 @@
 """Configure and reauthenticate miners from the Home Assistant UI."""
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow
 
 from .api import DEFAULT_AUTH, AuthenticationError, MinerApi, MinerApiError, normalize_host
 from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
@@ -13,6 +13,7 @@ class WhatsminerConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self):
         self._config = {}
         self._reauth_entry = None
+        self._reconfigure_entry = None
 
     async def async_step_user(self, user_input=None):
         errors = {}
@@ -40,17 +41,26 @@ class WhatsminerConfigFlow(ConfigFlow, domain=DOMAIN):
         except (MinerApiError, ValueError):
             error = "cannot_connect"
         else:
+            # Repair the explicit existing endpoint, even if a firmware reset has
+            # changed/removed its reported MAC. Entity IDs are tied to entry_id.
+            entry = self._reauth_entry or self._reconfigure_entry
+            if entry is None:
+                entry = next((entry for entry in self._async_current_entries()
+                              if normalize_host(entry.data["host"]) == self._config["host"]), None)
+            if entry is not None:
+                # Manual repair can supersede an outstanding reauth notification.
+                for flow in entry.async_get_active_flows(self.hass, {SOURCE_REAUTH}):
+                    if flow["flow_id"] != self.flow_id:
+                        self.hass.config_entries.flow.async_abort(flow["flow_id"])
+                return self.async_update_reload_and_abort(entry, data_updates=self._config)
             unique = data.mac.lower().replace(":", "").replace("-", "") if data.mac else self._config["host"]
             await self.async_set_unique_id(unique)
-            if self._reauth_entry is not None:
-                self._abort_if_unique_id_mismatch()
-                return self.async_update_reload_and_abort(self._reauth_entry, data_updates=self._config)
             self._abort_if_unique_id_configured()
             return self.async_create_entry(title=f"Whatsminer {api.host}", data=self._config)
         finally:
             await api.async_close()
         # Preserve submitted fields so failed logins can be corrected.
-        if step_id == "reauth_confirm":
+        if step_id in ("reauth_confirm", "reconfigure"):
             fields = ("username", "password")
         else:
             fields = ("host", "username", "password", "scan_interval")
@@ -61,7 +71,7 @@ class WhatsminerConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_reauth(self, entry_data):
         self._reauth_entry = self._get_reauth_entry()
-        self._config = dict(entry_data)
+        self._config = dict(self._reauth_entry.data)
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(self, user_input=None):
@@ -69,6 +79,17 @@ class WhatsminerConfigFlow(ConfigFlow, domain=DOMAIN):
             self._config.update(user_input)
             return await self._finish(step_id="reauth_confirm")
         return self.async_show_form(step_id="reauth_confirm", data_schema=vol.Schema({
+            vol.Required("username", default=self._config.get("username", "")): str,
+            vol.Required("password"): str,
+        }))
+
+    async def async_step_reconfigure(self, user_input=None):
+        self._reconfigure_entry = self._get_reconfigure_entry()
+        self._config = dict(self._reconfigure_entry.data)
+        if user_input is not None:
+            self._config.update(user_input)
+            return await self._finish(step_id="reconfigure")
+        return self.async_show_form(step_id="reconfigure", data_schema=vol.Schema({
             vol.Required("username", default=self._config.get("username", "")): str,
             vol.Required("password"): str,
         }))

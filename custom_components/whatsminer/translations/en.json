@@ -17,6 +17,15 @@
         "data": {
           "username": "Username",
           "password": "Password"
+        },
+        "description": "After a password change or firmware reset, enter the current credentials. You do not need to remove and add the device again."
+      },
+      "reconfigure": {
+        "title": "Update login credentials",
+        "description": "Enter the current device credentials. The existing connection will be updated and its entities preserved.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
         }
       }
     },

@@ -298,6 +298,20 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         self.redirect_visits += 1
         return web.json_response({"success": True})
 
+    async def test_password_reset_recovers_with_fresh_client(self):
+        old = self.client(auth_mode="form", login_path="/admin/login")
+        await old.async_get_data()
+        self.expected_credentials = {"username": "test-user", "password": "reset-test-password"}
+        self.logins += 1  # A reboot invalidates the previously issued session cookie.
+        with self.assertRaises(api_module.AuthenticationError):
+            await old.async_get_data()
+        await old.async_close()
+        self.assertTrue(old._session.closed)
+        fresh = self.client(auth_mode="form", login_path="/admin/login",
+                            password="reset-test-password")
+        self.assertEqual((await fresh.async_get_data()).power, INFO["power"])
+        self.assertEqual(self.command_requests, [])
+
     async def test_cookie_login_reused_and_session_renewed(self):
         client = self.client()
         self.assertEqual((await client.async_get_data()).power, 4456)
