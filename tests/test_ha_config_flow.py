@@ -20,7 +20,7 @@ class CredentialRepairTest(unittest.IsolatedAsyncioTestCase):
             "password": "old-test-password", "scan_interval": 45,
         }
         self.entry = SimpleNamespace(
-            entry_id="existing-entry", unique_id="001122334455", data=self.config.copy(),
+            entry_id="existing-entry", title="Test miner", unique_id="001122334455", data=self.config.copy(),
             update_listeners=[], async_get_active_flows=Mock(return_value=[]),
         )
         self.hass = Mock()
